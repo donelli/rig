@@ -92,7 +92,8 @@ func renderTemplate(name string, raw []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks name uniqueness and that every depends_on target exists.
+// Validate checks name uniqueness, that every depends_on and uses target
+// exists, and that what a service uses gives it each env var only once.
 // Cycle detection happens later in graph.Build, which has the full picture.
 func Validate(cfg *Config) error {
 	if cfg.Settings.MaxParallelUpdates <= 0 {
@@ -122,6 +123,36 @@ func Validate(cfg *Config) error {
 			}
 			if dep == s.Name {
 				return fmt.Errorf("service %q depends on itself", s.Name)
+			}
+		}
+	}
+
+	byName := make(map[string]Service, len(cfg.Services))
+	for _, s := range cfg.Services {
+		byName[s.Name] = s
+		for key, p := range s.Provides {
+			if p.Local == "" {
+				return fmt.Errorf("service %q provides %s without a local value", s.Name, key)
+			}
+		}
+	}
+	for _, s := range cfg.Services {
+		from := map[string]string{}
+		for _, used := range s.Uses {
+			provider, ok := byName[used]
+			switch {
+			case !ok:
+				return fmt.Errorf("service %q uses unknown service %q", s.Name, used)
+			case used == s.Name:
+				return fmt.Errorf("service %q uses itself", s.Name)
+			case len(provider.Provides) == 0:
+				return fmt.Errorf("service %q uses %q, which provides nothing", s.Name, used)
+			}
+			for key := range provider.Provides {
+				if other, dup := from[key]; dup {
+					return fmt.Errorf("service %q gets %s from both %q and %q", s.Name, key, other, used)
+				}
+				from[key] = used
 			}
 		}
 	}
