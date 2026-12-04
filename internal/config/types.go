@@ -51,17 +51,27 @@ type Readiness struct {
 	SuccessThreshold int        `yaml:"success_threshold"`
 }
 
+// Provided is one env var a service hands to the services that use it: the
+// local value while the provider is healthy, the fallback otherwise. An empty
+// fallback leaves the var unset.
+type Provided struct {
+	Local    string `yaml:"local"`
+	Fallback string `yaml:"fallback,omitempty"`
+}
+
 type Service struct {
-	Name      string            `yaml:"name"`
-	Cmd       string            `yaml:"cmd,omitempty"`
-	ServeCmd  string            `yaml:"serve_cmd,omitempty"`
-	Dir       string            `yaml:"dir,omitempty"`
-	Env       map[string]string `yaml:"env,omitempty"`
-	Labels    []string          `yaml:"labels,omitempty"`
-	DependsOn []string          `yaml:"depends_on,omitempty"`
-	Deps      []string          `yaml:"deps,omitempty"`
-	AutoInit  *bool             `yaml:"auto_init,omitempty"`
-	Readiness *Readiness        `yaml:"readiness,omitempty"`
+	Name      string              `yaml:"name"`
+	Cmd       string              `yaml:"cmd,omitempty"`
+	ServeCmd  string              `yaml:"serve_cmd,omitempty"`
+	Dir       string              `yaml:"dir,omitempty"`
+	Env       map[string]string   `yaml:"env,omitempty"`
+	Labels    []string            `yaml:"labels,omitempty"`
+	DependsOn []string            `yaml:"depends_on,omitempty"`
+	Deps      []string            `yaml:"deps,omitempty"`
+	AutoInit  *bool               `yaml:"auto_init,omitempty"`
+	Readiness *Readiness          `yaml:"readiness,omitempty"`
+	Provides  map[string]Provided `yaml:"provides,omitempty"`
+	Uses      []string            `yaml:"uses,omitempty"`
 }
 
 // IsServe reports whether this service is long-running (serve_cmd) as

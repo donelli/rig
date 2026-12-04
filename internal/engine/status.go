@@ -18,4 +18,6 @@ type ServiceStatus struct {
 	Status Status   `json:"status"`
 	Labels []string `json:"labels"`
 	PID    int      `json:"pid"`
+	// Uses maps each service it uses to "local" or "fallback", as of its last start.
+	Uses map[string]string `json:"uses,omitempty"`
 }

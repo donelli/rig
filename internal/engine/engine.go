@@ -35,9 +35,11 @@ type Engine struct {
 	triggers        map[string]chan struct{}
 	triggerOne      map[string]*sync.Once
 	processes       map[string]*supervisor.Process
-	restartMu       map[string]*sync.Mutex // serializes start/stop per service, across the initial run and any Restart
-	intentionalStop map[string]bool        // set just before Restart stops a process, so its watcher doesn't report a false crash
-	rootCtx         context.Context        // set once Up() starts; Restart reuses it
+	restartMu       map[string]*sync.Mutex       // serializes start/stop per service, across the initial run and any Restart
+	intentionalStop map[string]bool              // set just before Restart stops a process, so its watcher doesn't report a false crash
+	rootCtx         context.Context              // set once Up() starts; Restart reuses it
+	targets         map[string]map[string]string // consumer -> provider it uses -> targetLocal/targetFallback, as of its last start
+	switching       map[string]bool              // consumer whose restart onto new provider values is under way
 
 	wg sync.WaitGroup // tracks every long-lived per-service goroutine, including restarts
 
@@ -70,6 +72,8 @@ func New(cfg *config.Config) (*Engine, error) {
 		processes:       make(map[string]*supervisor.Process, len(services)),
 		restartMu:       make(map[string]*sync.Mutex, len(services)),
 		intentionalStop: make(map[string]bool, len(services)),
+		targets:         make(map[string]map[string]string),
+		switching:       make(map[string]bool),
 	}
 
 	for name, svc := range services {
@@ -228,11 +232,19 @@ func (e *Engine) Status() []ServiceStatus {
 		if p, ok := e.processes[name]; ok {
 			pid = p.Pid()
 		}
+		var uses map[string]string
+		if got := e.targets[name]; len(got) > 0 {
+			uses = make(map[string]string, len(got))
+			for provider, target := range got {
+				uses[provider] = target
+			}
+		}
 		out = append(out, ServiceStatus{
 			Name:   name,
 			Status: e.statuses[name],
 			Labels: svc.Labels,
 			PID:    pid,
+			Uses:   uses,
 		})
 	}
 	return out
@@ -254,6 +266,11 @@ func (e *Engine) Up(ctx context.Context) error {
 			e.runService(ctx, name)
 		}()
 	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.watchProviders(ctx)
+	}()
 
 	<-ctx.Done()
 	e.shuttingDown.Store(true)
@@ -282,6 +299,9 @@ func (e *Engine) runService(ctx context.Context, name string) {
 	}
 
 	if !e.waitForDeps(ctx, name, svc.DependsOn) {
+		return
+	}
+	if !e.waitForProviders(ctx, name) {
 		return
 	}
 
@@ -363,11 +383,13 @@ func (e *Engine) startService(ctx context.Context, name string) bool {
 		return false
 	}
 
+	env := e.resolveEnv(name)
+
 	proc, err := supervisor.Start(supervisor.StartOptions{
 		Name: name,
 		Argv: argv,
 		Dir:  svc.Dir,
-		Env:  mergeEnv(svc.Env),
+		Env:  mergeEnv(env),
 		Bus:  e.bus,
 	})
 	if err != nil {
@@ -495,6 +517,11 @@ func (e *Engine) setStatus(name string, status Status) {
 
 func (e *Engine) failf(name, format string, args ...any) {
 	e.setStatus(name, StatusFailed)
+	e.logf(name, format, args...)
+}
+
+// logf writes a line from rig itself into the service's log.
+func (e *Engine) logf(name, format string, args ...any) {
 	e.bus.Publish(bus.Event{
 		Type:    bus.EventLog,
 		Service: name,

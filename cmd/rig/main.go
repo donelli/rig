@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -253,13 +254,18 @@ func readStdinCommands(e *engine.Engine, cancel context.CancelFunc) {
 
 func printStatus(e *engine.Engine) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATUS\tLABELS\tPID")
+	fmt.Fprintln(w, "NAME\tSTATUS\tLABELS\tPID\tUSES")
 	for _, s := range e.Status() {
 		pid := "-"
 		if s.PID > 0 {
 			pid = fmt.Sprintf("%d", s.PID)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Name, s.Status, strings.Join(s.Labels, ","), pid)
+		uses := make([]string, 0, len(s.Uses))
+		for provider, target := range s.Uses {
+			uses = append(uses, provider+"="+target)
+		}
+		sort.Strings(uses)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, s.Status, strings.Join(s.Labels, ","), pid, strings.Join(uses, ","))
 	}
 	w.Flush()
 }

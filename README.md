@@ -37,6 +37,9 @@ Implemented:
   and status stream there too
 - `rig up rig.yaml api web` starts only the named services and their
   dependencies; everything else waits for `trigger <name>`
+- `provides` / `uses`: a service that uses another gets its local env while
+  it runs, a fallback (e.g. staging) otherwise, and is restarted when that
+  changes (see [Local or fallback](#local-or-fallback-provides--uses))
 
 Not yet implemented (see Roadmap):
 - File-watch-triggered re-run/restart (`deps: [...]` is parsed but inert)
@@ -82,6 +85,11 @@ services:
     depends_on: [other-service]         # must all reach a successful terminal state first
     auto_init: false                    # default true; false = wait for a manual trigger
     deps: [./some/watched/path]         # parsed, not yet wired to a watcher (roadmap)
+    provides:                           # env handed to the services that `uses` this one
+      MY_SERVICE_URL:
+        local: http://localhost:8080    # while this service is healthy
+        fallback: https://my-service.staging.example.com  # otherwise; empty = unset
+    uses: [other-service]               # soft link: take its `provides` env, never wait on or start it
     readiness:                          # only meaningful for serve_cmd
       http:
         port: 8080
@@ -97,6 +105,46 @@ services:
 Commands run as a plain argv via `os/exec` — never through a shell. Write
 `bash ./script.sh` or `sh -c "a | b"` explicitly when you need shell
 features; there's no implicit shell wrapping or quoting footgun.
+
+## Local or fallback (`provides` / `uses`)
+
+For microservices that are sometimes run locally and sometimes not: the
+provider declares the env its callers need, with a local and a fallback
+value, and each caller lists it under `uses`.
+
+```yaml
+- name: memory
+  serve_cmd: ./run-memory.sh
+  auto_init: false
+  provides:
+    MEMORY_SERVICE_URL:
+      local: http://localhost:8090
+      fallback: https://memory.staging.example.com
+    MEMORY_SERVICE_API_KEY:
+      local: local-memory-key
+      fallback: '{{env "STAGING_MEMORY_KEY"}}'   # keep secrets out of the file
+
+- name: api
+  serve_cmd: ./run-api.sh
+  uses: [memory]
+```
+
+- When `api` starts, it gets the `local` values if `memory` is healthy and the
+  `fallback` values otherwise (manual, stopped, failed or blocked). An empty
+  value leaves the var unset.
+- If `memory` is about to start, starting or stopping, `api` waits for it to
+  settle first, so it doesn't boot on the fallback only to restart a moment
+  later. It never waits on a provider that needs it back (through
+  `depends_on` or `uses`), so services that use each other still start.
+- When `memory` becomes healthy, or stops or fails after that, every running
+  `serve_cmd` service that uses it is restarted onto the other values.
+- Unlike `depends_on`, `uses` doesn't order startup or trigger the provider.
+- A service's own `env` wins over what it gets from `uses`.
+- Each start logs `using memory: local` (or `fallback`) in the service's log,
+  and `ps` shows it in the USES column.
+- `rig check` rejects a `uses` of an unknown service or one without
+  `provides`, a `provides` entry without `local`, and two providers giving
+  the same var to one service.
 
 ## Package layout
 
